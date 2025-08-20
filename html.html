@@ -1,0 +1,159 @@
+index.jsp
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>MP4 to MP3 Converter</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+    <div class="container py-5">
+        <div class="card shadow">
+            <div class="card-header bg-primary text-white">
+                <h3 class="mb-0">MP4 to MP3 Converter</h3>
+            </div>
+            <div class="card-body">
+                <form action="convert" method="post" enctype="multipart/form-data">
+                    <div class="mb-3">
+                        <label for="mp4file" class="form-label">Upload MP4 file (optional):</label>
+                        <input type="file" class="form-control" name="mp4file" id="mp4file" accept=".mp4" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="youtubeUrl" class="form-label">Or enter YouTube video URL:</label>
+                        <input type="text" class="form-control" name="youtubeUrl" id="youtubeUrl" placeholder="https://www.youtube.com/watch?v=..." />
+                    </div>
+
+                    <button type="submit" class="btn btn-success">Convert to MP3</button>
+                </form>
+            </div>
+        </div>
+    </div>
+</body>
+</html>
+
+
+
+ConvertServlet.java
+package com.converter;
+
+import jakarta.servlet.ServletException;
+import jakarta.servlet.annotation.MultipartConfig;
+import jakarta.servlet.annotation.WebServlet;
+import jakarta.servlet.http.*;
+
+import java.io.*;
+
+@WebServlet("/convert")
+@MultipartConfig
+public class ConvertServlet extends HttpServlet {
+    private static final long serialVersionUID = 1L;
+    private static final String UPLOAD_DIR = "uploads";
+
+    protected void doPost(HttpServletRequest request, HttpServletResponse response)
+            throws ServletException, IOException {
+
+        String appPath = request.getServletContext().getRealPath("");
+        String uploadPath = appPath + File.separator + UPLOAD_DIR;
+        File uploadDir = new File(uploadPath);
+        if (!uploadDir.exists()) uploadDir.mkdir();
+
+        String youtubeUrl = request.getParameter("youtubeUrl");
+        String mp4Path = null;
+        String originalFileName = null;
+
+        try {
+            if (youtubeUrl != null && !youtubeUrl.trim().isEmpty()) {
+                // Download video from YouTube URL using yt-dlp
+                originalFileName = "youtube_" + System.currentTimeMillis() + ".mp4";
+                mp4Path = uploadPath + File.separator + originalFileName;
+             // yt-dlp command with absolute path
+                String[] ytCommand = {
+                    "C:\\yt-dlp\\yt-dlp.exe",
+                    "-f", "mp4",
+                    "-o", mp4Path,
+                    youtubeUrl.trim()
+                };
+                ProcessBuilder ytPb = new ProcessBuilder(ytCommand);
+                ytPb.redirectErrorStream(true);
+                Process ytProcess = ytPb.start();
+
+                BufferedReader ytReader = new BufferedReader(new InputStreamReader(ytProcess.getInputStream()));
+                String ytLine;
+                while ((ytLine = ytReader.readLine()) != null) {
+                    System.out.println(ytLine);
+                }
+
+                int ytExitCode = ytProcess.waitFor();
+                if (ytExitCode != 0 || !new File(mp4Path).exists()) {
+                    request.setAttribute("message", "❌ Failed to download YouTube video.");
+                    request.getRequestDispatcher("/result.jsp").forward(request, response);
+                    return;
+                }
+            } else {
+                // Handle uploaded MP4 file
+                Part filePart = request.getPart("mp4file");
+                if (filePart != null && filePart.getSize() > 0) {
+                    originalFileName = new File(filePart.getSubmittedFileName()).getName();
+                    mp4Path = uploadPath + File.separator + originalFileName;
+                    filePart.write(mp4Path);
+                } else {
+                    request.setAttribute("message", "❌ Please upload a file or provide a YouTube link.");
+                    request.getRequestDispatcher("/result.jsp").forward(request, response);
+                    return;
+                }
+            }
+
+            // Convert MP4 to MP3 with ffmpeg
+            String baseName = originalFileName.substring(0, originalFileName.lastIndexOf('.'));
+            String mp3FileName = baseName + ".mp3";
+            String mp3Path = uploadPath + File.separator + mp3FileName;
+
+            String[] ffmpegCommand = {
+                "ffmpeg", "-y", "-i", mp4Path, "-q:a", "0", "-map", "a", mp3Path
+            };
+
+            ProcessBuilder ffmpegPb = new ProcessBuilder(ffmpegCommand);
+            ffmpegPb.redirectErrorStream(true);
+            Process ffmpegProcess = ffmpegPb.start();
+
+            BufferedReader ffmpegReader = new BufferedReader(new InputStreamReader(ffmpegProcess.getInputStream()));
+            String line;
+            while ((line = ffmpegReader.readLine()) != null) {
+                System.out.println(line);
+            }
+
+            int ffmpegExitCode = ffmpegProcess.waitFor();
+            if (ffmpegExitCode == 0 && new File(mp3Path).exists()) {
+                request.setAttribute("message", "✅ Conversion successful!");
+                request.setAttribute("filename", mp3FileName);
+            } else {
+                request.setAttribute("message", "❌ Conversion failed.");
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+            request.setAttribute("message", "⚠️ Error: " + e.getMessage());
+        }
+
+        request.getRequestDispatcher("/result.jsp").forward(request, response);
+    }
+}
+
+
+
+Result.jsp
+
+                <% if (fileName != null) { %>
+                    <p>
+                        <a href="uploads/<%= fileName %>" class="btn btn-primary" download>
+                            ⬇️ Download MP3 File
+                        </a>
+                    </p>
+                <% } %>
+
+                <a href="index.jsp" class="btn btn-secondary mt-3">🔁 Convert Another</a>
+            </div>
+        </div>
+    </div>
+</body>
+</html>
